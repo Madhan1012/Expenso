@@ -49,8 +49,17 @@ tailscale serve --bg --https=6005 http://127.0.0.1:6004
 
 - **App URL:** `https://madhan-zenbook.tail4f7c3f.ts.net:6005/`
 - **API base:** `https://madhan-zenbook.tail4f7c3f.ts.net:6005/api` (interactive docs at `/docs`)
-- `./run.sh` automatically rebuilds `frontend/dist` whenever `frontend/src`, `frontend/index.html`, or `frontend/public` changes, so restarting `expenso.service` keeps the Tailscale build up to date.
+- `./run.sh` automatically rebuilds `frontend/dist` whenever `frontend/src`, `frontend/index.html`, `frontend/public`, or `frontend/vite.config.ts` changes, so restarting `expenso.service` keeps the Tailscale build up to date.
 - CORS allows localhost, `127.0.0.1`, Tailscale `100.x.x.x` IPs, and `*.ts.net` origins.
+
+## Offline Mode & Local Caching (Tailscale / Network Disconnected)
+
+Expenso boots and remains browsable even when a phone, tablet, or laptop is disconnected from Tailscale or the network:
+
+- **Cache-first app-shell Service Worker (`frontend/public/sw.js`):** at build time, Vite injects a deterministic build hash (`expenso-shell-<hash>`) and the exact precache manifest (`/`, `/index.html`, `/manifest.webmanifest`, icons, JS/CSS chunks, and Geist `.woff2` fonts). HTML navigations and static assets are served cache-first (with background refresh for `/index.html`) so PWA launches do not hang on `.ts.net` DNS timeouts when Tailscale is off; `/api/*` stays strictly network-only at the SW layer.
+- **Backend cache headers (`backend/app/main.py`):** `/assets/*` is served `public, max-age=31536000, immutable`, `/sw.js` is served `no-cache, no-store, must-revalidate`, and `/manifest.webmanifest` / `index.html` are served `no-cache`.
+- **Persistent IndexedDB cache & `navigator.storage.persist()` (`frontend/src/services/offlineCache.ts`):** on boot, the app requests persistent browser storage and warms an IndexedDB snapshot (`expenso_offline_cache`, with `localStorage` fallback) covering Dashboard, Expenses, Budgets, Investments, Loans, Accounts, Reports, and Statements. API `GET` requests enforce a fast timeout (2.5s) to detect Tailscale-off even when `navigator.onLine` is `true`, then serve cached responses instantaneously—including local offline derivation for Reports, Statements, and date-filtered transactions across any date range.
+- **Auto-reconnect & read-only guard (`frontend/src/components/Layout.tsx`, `frontend/src/api/client.ts`):** when disconnected, an **Offline** pill and banner show the last sync age with one-tap **Retry**, and mutations fail fast with a clear message instead of hanging. Returning to the app (`visibilitychange`) or regaining network (`online`) automatically probes `/api/health` and refreshes the active page.
 
 ## Mobile & Tablet Views
 
