@@ -12,6 +12,7 @@ import { ChartCard, MoneyTooltip } from "../components/charts";
 import { axisProps } from "../components/chartUtils";
 import { C, colorFor } from "../theme";
 import BudgetSimulator from "./BudgetSimulator";
+import { useOnReconnected } from "../services/offlineCache";
 
 const addDays = (iso: string, delta: number) => {
   const [y, m, d] = iso.split("-").map(Number);
@@ -105,6 +106,7 @@ export default function Budgets() {
   }, [start, end, rangeValid]);
 
   useEffect(() => { load(); }, [load]);
+  useOnReconnected(load);
 
   // Adopt whatever the server has for this period as the editing baseline.
   useEffect(() => {

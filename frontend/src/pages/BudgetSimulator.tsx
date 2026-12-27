@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip,
 } from "recharts";
@@ -6,6 +6,7 @@ import { api, EXPENSE_CATEGORIES, fmtDate, fmtMoney, fmtMoneyShort, type SimPlan
 import { ChartCard, Donut, Legend, MoneyTooltip } from "../components/charts";
 import { axisProps } from "../components/chartUtils";
 import { C, CHART_CURSOR, colorFor } from "../theme";
+import { useOnReconnected } from "../services/offlineCache";
 
 /**
  * What-if budget simulator: one fixed amount, split in rupees.
@@ -186,7 +187,7 @@ export default function BudgetSimulator({
   const [savingPlan, setSavingPlan] = useState(false);
   const initialSig = simSig(firstSeed.total, firstSeed.items);
 
-  const loadPlans = async () => {
+  const loadPlans = useCallback(async () => {
     setPlansLoading(true);
     setPlansErr("");
     try {
@@ -196,9 +197,10 @@ export default function BudgetSimulator({
     } finally {
       setPlansLoading(false);
     }
-  };
+  }, []);
 
-  useEffect(() => { void loadPlans(); }, []);
+  useEffect(() => { void loadPlans(); }, [loadPlans]);
+  useOnReconnected(loadPlans);
 
   useEffect(() => {
     try {

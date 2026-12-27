@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid,
 } from "recharts";
@@ -8,6 +8,7 @@ import TransactionModal from "../components/TransactionModal";
 import { ChartCard, Donut, Legend, MoneyTooltip } from "../components/charts";
 import { axisProps, topWithOther } from "../components/chartUtils";
 import { C, colorFor, CHART_CURSOR } from "../theme";
+import { useOnReconnected } from "../services/offlineCache";
 
 const PAGE = 50;
 
@@ -24,7 +25,7 @@ export default function ExpenseLog() {
   const [modal, setModal] = useState(false);
   const [editing, setEditing] = useState<Tx | null>(null);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     setErr("");
     try {
@@ -33,8 +34,9 @@ export default function ExpenseLog() {
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to load expenses");
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, []);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  useOnReconnected(load);
   useEffect(() => { setVisible(PAGE); }, [search, account, category, sort]);
 
   const categories = useMemo(

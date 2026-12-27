@@ -4,6 +4,7 @@ import {
   type Loan, type LoanOverview,
 } from "../api/client";
 import { Loading } from "../components/Layout";
+import { useOnReconnected } from "../services/offlineCache";
 
 /**
  * Standalone loans ledger.
@@ -69,6 +70,7 @@ export default function Loans() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+  useOnReconnected(load);
 
   function validateLoan(f: LoanFormState, repaid: number): string | null {
     if (!f.person.trim()) return "Enter who you lent the money to.";

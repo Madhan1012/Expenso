@@ -10,6 +10,7 @@ import { Loading } from "../components/Layout";
 import { ChartCard, Donut, Legend, MoneyTooltip } from "../components/charts";
 import { axisProps } from "../components/chartUtils";
 import { CHART_COLORS, C, colorFor } from "../theme";
+import { useOnReconnected } from "../services/offlineCache";
 
 /* ---------- SIP calculation helpers (client-side, estimates only) ---------- */
 
@@ -75,10 +76,14 @@ export default function Investments() {
   const [holdingModal, setHoldingModal] = useState<{ editing: Investment | null; preset?: Partial<InvestmentInput> } | null>(null);
 
   const load = useCallback(async () => {
-    try { setData(await api.investments()); }
+    try {
+      setData(await api.investments());
+      setErr("");
+    }
     catch (e) { setErr(e instanceof Error ? e.message : "Failed to load investments"); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  useOnReconnected(load);
 
   async function afterSave(msg: string) {
     setHoldingModal(null);

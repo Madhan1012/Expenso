@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
 import { api, categoryOf, downloadCSV, fmtDate, fmtMoney, fmtMoneyShort, toISODate, todayISO, type Account, type Tx } from "../api/client";
 import { Loading } from "../components/Layout";
 import { ChartCard, MoneyTooltip } from "../components/charts";
 import { axisProps } from "../components/chartUtils";
 import { C } from "../theme";
+import { useOnReconnected } from "../services/offlineCache";
 
 const PAGE = 100;
 
@@ -20,7 +21,7 @@ export default function Statements() {
   const [search, setSearch] = useState("");
   const [visible, setVisible] = useState(PAGE);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     setErr("");
     try {
@@ -44,9 +45,10 @@ export default function Statements() {
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to load statement");
     } finally { setLoading(false); }
-  }
+  }, [account, start, end]);
 
   useEffect(() => { load(); }, [account]); // eslint-disable-line react-hooks/exhaustive-deps
+  useOnReconnected(load);
   useEffect(() => { setVisible(PAGE); }, [search, account]);
 
   const filtered = useMemo(() => {

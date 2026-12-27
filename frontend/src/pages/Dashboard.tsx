@@ -13,6 +13,7 @@ import TransactionModal from "../components/TransactionModal";
 import { ChartCard, Donut, Legend, MoneyTooltip } from "../components/charts";
 import { axisProps, topWithOther } from "../components/chartUtils";
 import { C, colorFor, CHART_CURSOR } from "../theme";
+import { useOnReconnected } from "../services/offlineCache";
 
 const BUDGET_SETTING = "monthly_budget";
 const LEGACY_BUDGET_KEY = "expenso_monthly_budget"; // pre-DB storage, migrated once then removed
@@ -76,6 +77,7 @@ export default function Dashboard() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+  useOnReconnected(load);
 
   async function saveBudget() {
     const v = Number(budgetInput);

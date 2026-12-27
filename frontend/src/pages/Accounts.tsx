@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, fmtDate, fmtMoney, fmtMoneyShort, todayISO, EXPENSE_CATEGORIES, INCOME_CATEGORIES, type Account, type Recurring, type Deadline } from "../api/client";
 import { Loading } from "../components/Layout";
 import { Donut } from "../components/charts";
 import { CHART_COLORS } from "../theme";
+import { useOnReconnected } from "../services/offlineCache";
 
 const RECS = ["daily_1","daily_2","daily_3","daily_4","daily_5","daily_6","weekly","monthly","yearly"];
 
@@ -17,14 +18,18 @@ export default function Accounts() {
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
+    setErr("");
     try {
       const [a, r, d] = await Promise.all([api.accounts(), api.recurring(), api.deadlines()]);
       setAccounts(a); setRec(r); setDeadlines(d);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Failed to load accounts");
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, []);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  useOnReconnected(load);
 
   async function createAccount() {
     setErr(""); setMsg("");

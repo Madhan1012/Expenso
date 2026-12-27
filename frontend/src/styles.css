@@ -72,8 +72,42 @@ button, a { -webkit-tap-highlight-color: transparent; }
 }
 .brand { font-weight: 700; font-size: 20px; letter-spacing: -0.02em; flex-shrink: 0; color: var(--text); }
 .brand span { color: var(--accent); }
+.nav-mobile-right { display: none; }
 .mobile-nav-crumb { display: none; }
 .nav-links { display: flex; align-items: center; gap: 4px; margin-left: auto; min-width: 0; }
+
+/* ---------- Offline Pill, Banner & Toast ---------- */
+.offline-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 34px; padding: 6px 11px; margin-left: 4px;
+  border: 1px solid #f0d7a7; border-radius: 999px;
+  background: var(--amber-soft); color: var(--amber);
+  font-family: inherit; font-size: 12px; font-weight: 600;
+  cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  transition: background 0.15s ease, opacity 0.15s ease;
+}
+.offline-pill:hover { background: #fbe9c4; }
+.offline-pill:disabled { opacity: 0.65; cursor: default; }
+.offline-pulse { display: inline-flex; animation: pulseFade 1.1s ease-in-out infinite; }
+.offline-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin-bottom: 16px; padding: 10px 14px;
+  border-radius: var(--radius); border: 1px solid #f0d7a7;
+  background: var(--amber-soft); color: var(--amber);
+  font-size: 13px;
+}
+.offline-banner-text {
+  display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 220px;
+}
+.offline-banner-text svg { flex-shrink: 0; }
+.offline-toast {
+  position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 70;
+  max-width: calc(100vw - 32px); padding: 10px 16px;
+  border-radius: 999px; background: var(--text); color: #fff;
+  font-size: 13px; font-weight: 600; box-shadow: 0 10px 30px rgba(9, 22, 19, 0.24);
+  animation: pop 0.18s ease both;
+}
+.offline-toast.success { background: var(--accent); }
 .links {
   display: flex; gap: 4px; min-width: 0;
   flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
@@ -435,12 +469,17 @@ tbody tr:hover { background: #f6faf9; }
   /* Slim top header; desktop link row moves to fixed bottom tab bar */
   .nav-inner { padding: 10px 16px; justify-content: space-between; }
   .brand { font-size: 19px; }
+  .nav-mobile-right {
+    display: inline-flex; align-items: center; gap: 8px; min-width: 0;
+  }
   .mobile-nav-crumb {
     display: inline-flex; align-items: center;
     padding: 4px 10px; border-radius: 999px;
     background: var(--accent-soft); color: var(--accent);
     font-size: 12px; font-weight: 600;
   }
+  .offline-pill { margin-left: 0; min-height: 36px; padding: 6px 10px; }
+  .offline-toast { bottom: calc(78px + env(safe-area-inset-bottom)); }
   .nav-links { display: none; }
 
   /* Bottom Tab Bar (5 touch targets, safe-area aware) */
@@ -615,3 +654,4 @@ tbody tr:hover { background: #f6faf9; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 @keyframes spin { to { transform: rotate(360deg); } }
+@keyframes pulseFade { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }

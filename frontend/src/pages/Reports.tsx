@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, fmtMoney, fmtMoneyShort, fmtDate, toISODate, type Account, type Report } from "../api/client";
 import { Loading } from "../components/Layout";
 import {
@@ -8,6 +8,7 @@ import {
 import { Donut, Legend, MoneyTooltip } from "../components/charts";
 import { axisProps } from "../components/chartUtils";
 import { C, colorFor, CHART_CURSOR } from "../theme";
+import { useOnReconnected } from "../services/offlineCache";
 
 export default function Reports() {
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -33,7 +34,7 @@ export default function Reports() {
     else if (preset === "this-year") setRange({ start: toISODate(new Date(now.getFullYear(), 0, 1)), end: toISODate(now) });
   }, [preset]);
 
-  useEffect(() => {
+  const loadReport = useCallback(() => {
     if (!range.start || !range.end) return;
     setLoading(true);
     setErr("");
@@ -42,6 +43,14 @@ export default function Reports() {
       .catch((e) => setErr(e instanceof Error ? e.message : "Failed to load report"))
       .finally(() => setLoading(false));
   }, [account, range.start, range.end]);
+
+  useEffect(() => { loadReport(); }, [loadReport]);
+
+  const reloadAll = useCallback(() => {
+    api.accounts().then(setAccounts).catch(() => {});
+    loadReport();
+  }, [loadReport]);
+  useOnReconnected(reloadAll);
 
   const dailyNet = useMemo(() => {
     if (!report || !range.start || !range.end) return [];

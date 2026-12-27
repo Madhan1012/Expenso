@@ -1,5 +1,31 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
+import { retryConnection } from "../api/client";
+import { formatSyncAge, useOfflineStatus } from "../services/offlineCache";
+
+function WifiOffIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2 2l20 20" />
+      <path d="M8.5 16.5a5 5 0 0 1 7 0" />
+      <path d="M5 12.859a10 10 0 0 1 5.17-2.69" />
+      <path d="M19 12.859a10 10 0 0 0-2.007-1.523" />
+      <path d="M2 8.82a15 15 0 0 1 4.177-2.643" />
+      <path d="M22 8.82a15 15 0 0 0-11.288-3.764" />
+      <line x1="12" y1="20" x2="12.01" y2="20" />
+    </svg>
+  );
+}
 
 interface NavItem {
   to: string;
@@ -270,13 +296,71 @@ function MobileBottomNav() {
 export default function Layout({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
   const current = allRoutes.find((r) => isRouteActive(pathname, r.to));
+  const { offline, reconnecting, lastSyncedAt, persisted } = useOfflineStatus();
+  const [toast, setToast] = useState<{ text: string; kind: "success" | "info" } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = useCallback((text: string, kind: "success" | "info" = "info") => {
+    setToast({ text, kind });
+    if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3200);
+  }, []);
+
+  useEffect(() => () => {
+    if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
+  }, []);
+
+  const handleRetry = useCallback(async (opts?: { silent?: boolean }) => {
+    const ok = await retryConnection();
+    if (ok) {
+      showToast("Reconnected to Expenso server", "success");
+    } else if (!opts?.silent) {
+      showToast("Server offline — reconnect Tailscale or network to sync", "info");
+    }
+  }, [showToast]);
+
+  // Automatically probe for reconnection when network returns or user switches
+  // back from the Tailscale app on iPhone/iPad/desktop.
+  useEffect(() => {
+    if (!offline) return;
+    const onOnline = () => { void handleRetry({ silent: true }); };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void handleRetry({ silent: true });
+      }
+    };
+    window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [offline, handleRetry]);
 
   return (
     <div className="app-shell">
       <nav className="nav">
         <div className="nav-inner">
           <NavLink to="/" className="brand" aria-label="Expenso — Dashboard">Expenso<span>.</span></NavLink>
-          {current && <span className="mobile-nav-crumb">{current.label}</span>}
+          <div className="nav-mobile-right">
+            {offline && (
+              <button
+                type="button"
+                className="offline-pill"
+                onClick={() => void handleRetry()}
+                disabled={reconnecting}
+                aria-label="Server offline — tap to reconnect"
+                title="Server offline — tap to retry connection"
+              >
+                <span className={reconnecting ? "offline-pulse" : ""}><WifiOffIcon size={13} /></span>
+                <span>{reconnecting ? "Connecting…" : "Offline"}</span>
+              </button>
+            )}
+            {current && <span className="mobile-nav-crumb">{current.label}</span>}
+          </div>
           <div className="nav-links">
             <div className="links">
               {primary.map((l) => (
@@ -286,11 +370,53 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               ))}
             </div>
             <MoreMenu />
+            {offline && (
+              <button
+                type="button"
+                className="offline-pill"
+                onClick={() => void handleRetry()}
+                disabled={reconnecting}
+                aria-label="Server offline — click to reconnect"
+                title="Server offline — click to retry connection"
+              >
+                <span className={reconnecting ? "offline-pulse" : ""}><WifiOffIcon size={13} /></span>
+                <span>{reconnecting ? "Connecting…" : "Offline"}</span>
+              </button>
+            )}
           </div>
         </div>
       </nav>
-      <main className="container">{children}</main>
-      <footer className="footer">Expenso · all amounts in ₹ (INR)</footer>
+      <main className="container">
+        {offline && (
+          <div className="offline-banner" role="status">
+            <div className="offline-banner-text">
+              <WifiOffIcon size={15} />
+              <span>
+                <strong>Offline mode</strong> — showing cached data
+                {lastSyncedAt ? ` (synced ${formatSyncAge(lastSyncedAt)})` : ""} · read-only until Tailscale or network reconnects.
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => void handleRetry()}
+              disabled={reconnecting}
+            >
+              {reconnecting ? "Connecting…" : "Retry"}
+            </button>
+          </div>
+        )}
+        {children}
+      </main>
+      <footer className="footer">
+        Expenso · all amounts in ₹ (INR)
+        {lastSyncedAt ? ` · cached locally (${formatSyncAge(lastSyncedAt)}${persisted ? ", persistent" : ""})` : ""}
+      </footer>
+      {toast && (
+        <div className={`offline-toast${toast.kind === "success" ? " success" : ""}`} role="status" aria-live="polite">
+          {toast.text}
+        </div>
+      )}
       <MobileBottomNav />
     </div>
   );
