@@ -1,23 +1,222 @@
-const BASE = import.meta.env.VITE_API_BASE || "/api";
+import {
+  getOfflineResponse,
+  getOfflineStatus,
+  isOfflineNetworkError,
+  notifyReconnected,
+  setOfflineState,
+  setReconnectingState,
+  writeCachedResponse,
+} from "../services/offlineCache";
 
-async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
-    headers: { "Content-Type": "application/json" },
-    ...init,
-  });
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
-    let msg = `Request failed (${res.status})`;
-    if (typeof body.detail === "string") msg = body.detail;
-    else if (Array.isArray(body.detail)) {
-      // FastAPI validation errors: [{loc, msg}, ...]
-      msg = body.detail
-        .map((d) => ((d as { msg?: string }).msg ?? "Invalid input"))
-        .join("; ");
-    }
-    throw new Error(msg);
+const BASE = import.meta.env.VITE_API_BASE || "/api";
+const GET_TIMEOUT_MS = 2500;
+const HEALTH_TIMEOUT_MS = 2000;
+const MUTATION_TIMEOUT_MS = 8000;
+const OFFLINE_MUTATION_TIMEOUT_MS = 2000;
+const WARMUP_COOLDOWN_MS = 30_000;
+
+let warmupInFlight: Promise<void> | null = null;
+let lastWarmupAt = 0;
+let warmupTimer: ReturnType<typeof setTimeout> | null = null;
+
+interface ReqOptions {
+  timeoutMs?: number;
+  forceNetwork?: boolean;
+  skipCache?: boolean;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit | undefined,
+  timeoutMs: number,
+): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  if (init?.body !== undefined && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
   }
-  return res.json() as Promise<T>;
+
+  let controller: AbortController | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let signal = init?.signal;
+
+  if (timeoutMs > 0 && !signal) {
+    controller = new AbortController();
+    signal = controller.signal;
+    timer = setTimeout(() => controller?.abort(), timeoutMs);
+  }
+
+  try {
+    return await fetch(url, { ...init, headers, signal });
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+async function parseErrorMessage(res: Response): Promise<string> {
+  const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+  let msg = `Request failed (${res.status})`;
+  if (typeof body.detail === "string") msg = body.detail;
+  else if (Array.isArray(body.detail)) {
+    // FastAPI validation errors: [{loc, msg}, ...]
+    msg = body.detail
+      .map((d) => ((d as { msg?: string }).msg ?? "Invalid input"))
+      .join("; ");
+  }
+  return msg;
+}
+
+function scheduleSnapshotWarmup(delayMs = 500): void {
+  if (warmupTimer !== null) clearTimeout(warmupTimer);
+  warmupTimer = setTimeout(() => {
+    warmupTimer = null;
+    void warmOfflineSnapshot({ force: true });
+  }, delayMs);
+}
+
+async function req<T>(path: string, init?: RequestInit, opts?: ReqOptions): Promise<T> {
+  const method = (init?.method || "GET").toUpperCase();
+  const isGet = method === "GET";
+  const isHealth = path === "/health";
+  const currentlyOffline = getOfflineStatus().offline;
+
+  // When already known offline, serve cached/derived GET data immediately (<5ms)
+  // so navigating between tabs never stalls waiting for .ts.net DNS timeouts.
+  if (isGet && !isHealth && !opts?.skipCache && !opts?.forceNetwork && currentlyOffline) {
+    const cached = await getOfflineResponse<T>(path);
+    if (cached !== null) return cached;
+  }
+
+  const timeoutMs =
+    opts?.timeoutMs ??
+    (isHealth
+      ? HEALTH_TIMEOUT_MS
+      : isGet
+        ? GET_TIMEOUT_MS
+        : currentlyOffline
+          ? OFFLINE_MUTATION_TIMEOUT_MS
+          : MUTATION_TIMEOUT_MS);
+
+  try {
+    const res = await fetchWithTimeout(`${BASE}${path}`, init, timeoutMs);
+
+    if (!res.ok) {
+      // 502/503/504 mean proxy/Tailscale upstream is unreachable — treat as offline.
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        throw new Error(`Request failed (${res.status})`);
+      }
+      // Any 4xx or 500 proves the backend is reachable.
+      setOfflineState(false);
+      throw new Error(await parseErrorMessage(res));
+    }
+
+    const data = (await res.json()) as T;
+    if (currentlyOffline) {
+      setOfflineState(false);
+    }
+
+    if (isGet && !isHealth && !opts?.skipCache) {
+      void writeCachedResponse(path, data);
+    } else if (!isGet) {
+      scheduleSnapshotWarmup(400);
+    }
+
+    return data;
+  } catch (err) {
+    if (!isOfflineNetworkError(err)) {
+      throw err;
+    }
+
+    setOfflineState(true);
+
+    if (isGet && !isHealth && !opts?.skipCache) {
+      const cached = await getOfflineResponse<T>(path);
+      if (cached !== null) return cached;
+      throw new Error("Server offline — reconnect Tailscale or network to load this view.");
+    }
+
+    if (!isGet) {
+      throw new Error("You’re offline — reconnect Tailscale or network to save changes.");
+    }
+
+    throw err;
+  }
+}
+
+/**
+ * Pre-warms IndexedDB in the background with all core pages' datasets whenever
+ * the app is online so every route works offline even if never opened first.
+ */
+export async function warmOfflineSnapshot(opts?: { force?: boolean }): Promise<void> {
+  if (getOfflineStatus().offline) return;
+  const nowMs = Date.now();
+  if (!opts?.force && nowMs - lastWarmupAt < WARMUP_COOLDOWN_MS) return;
+  if (warmupInFlight) return warmupInFlight;
+
+  const run = async () => {
+    try {
+      const now = new Date();
+      const monthStart = toISODate(new Date(now.getFullYear(), now.getMonth(), 1));
+      const monthEnd = toISODate(new Date(now.getFullYear(), now.getMonth() + 1, 0));
+
+      const batch1 = [
+        "/overview",
+        "/accounts",
+        "/transactions?limit=2000",
+        "/transactions?kind=expense&limit=2000",
+        "/recurring",
+        "/recurring/upcoming",
+        "/deadlines",
+      ];
+      const batch2 = [
+        "/loans",
+        "/investments",
+        "/settings",
+        "/budgets/periods",
+        "/budgets/sim-plans",
+        `/budgets?start=${monthStart}&end=${monthEnd}`,
+      ];
+
+      await Promise.allSettled(
+        batch1.map((p) => req<unknown>(p, undefined, { forceNetwork: true, timeoutMs: 4000 })),
+      );
+      if (getOfflineStatus().offline) return;
+      await Promise.allSettled(
+        batch2.map((p) => req<unknown>(p, undefined, { forceNetwork: true, timeoutMs: 4000 })),
+      );
+      if (!getOfflineStatus().offline) {
+        lastWarmupAt = Date.now();
+      }
+    } catch {
+      // Background warmup never surfaces errors to the user
+    }
+  };
+
+  warmupInFlight = run().finally(() => {
+    warmupInFlight = null;
+  });
+  return warmupInFlight;
+}
+
+/** Probes `/api/health` with a fast timeout and refreshes active pages on success. */
+export async function retryConnection(): Promise<boolean> {
+  if (getOfflineStatus().reconnecting) return false;
+  setReconnectingState(true);
+  try {
+    await req<{ ok: boolean }>(
+      "/health",
+      { cache: "no-store" },
+      { timeoutMs: HEALTH_TIMEOUT_MS, forceNetwork: true, skipCache: true },
+    );
+    setOfflineState(false);
+    setReconnectingState(false);
+    notifyReconnected();
+    void warmOfflineSnapshot({ force: true });
+    return true;
+  } catch {
+    setOfflineState(true);
+    setReconnectingState(false);
+    return false;
+  }
 }
 
 export const api = {
