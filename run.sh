@@ -19,7 +19,7 @@ if [ ! -x frontend/node_modules/.bin/vite ]; then
 fi
 
 # Keep the production bundle fresh for the single-origin Tailscale/backend server.
-if [ ! -f frontend/dist/index.html ] || [ -n "$(find frontend/src frontend/index.html frontend/public -newer frontend/dist/index.html -print -quit 2>/dev/null)" ]; then
+if [ ! -f frontend/dist/index.html ] || [ ! -f frontend/dist/sw.js ] || [ -n "$(find frontend/src frontend/index.html frontend/public frontend/vite.config.ts -newer frontend/dist/index.html -print -quit 2>/dev/null)" ]; then
   echo "Building frontend production bundle..."
   (cd frontend && ./node_modules/.bin/vite build)
 fi

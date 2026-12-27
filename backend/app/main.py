@@ -1,7 +1,7 @@
 from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from .database import init_db
 from .routers import accounts, transactions, recurring, deadlines, insights, settings, budgets, investments, loans
@@ -42,15 +42,44 @@ def health():
 
 FRONTEND_DIST = (Path(__file__).resolve().parent.parent.parent / "frontend" / "dist").resolve()
 
+
+class ImmutableStaticFiles(StaticFiles):
+    async def get_response(self, path: str, scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
 if (FRONTEND_DIST / "assets").is_dir():
-    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
+    app.mount("/assets", ImmutableStaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
+
+
+def _shell_file_response(path: Path) -> FileResponse:
+    name = path.name
+    if name == "sw.js":
+        return FileResponse(
+            path,
+            media_type="application/javascript; charset=utf-8",
+            headers={
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+                "Service-Worker-Allowed": "/",
+            },
+        )
+    if name in ("manifest.webmanifest", "manifest.json"):
+        return FileResponse(
+            path,
+            media_type="application/manifest+json; charset=utf-8",
+            headers={"Cache-Control": "no-cache"},
+        )
+    return FileResponse(path, headers={"Cache-Control": "no-cache"})
 
 
 @app.api_route("/", methods=["GET", "HEAD"])
 def root():
     index = FRONTEND_DIST / "index.html"
     if index.is_file():
-        return FileResponse(index)
+        return _shell_file_response(index)
     return {"name": "Expenso API", "docs": "/docs"}
 
 
@@ -64,8 +93,8 @@ def spa_fallback(full_path: str):
     except ValueError:
         raise HTTPException(status_code=404, detail="Not found")
     if candidate.is_file():
-        return FileResponse(candidate)
+        return _shell_file_response(candidate)
     index = FRONTEND_DIST / "index.html"
     if index.is_file():
-        return FileResponse(index)
+        return _shell_file_response(index)
     raise HTTPException(status_code=404, detail="Frontend build not found")
